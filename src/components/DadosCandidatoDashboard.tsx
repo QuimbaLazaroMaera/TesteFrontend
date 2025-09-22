@@ -1,10 +1,5 @@
-// Adjusted PreRegisterForm (renamed fields to match backend, added edit mode logic)
-// Now supports both create and edit modes based on localStorage.numeroInscricao.
-// In edit mode, fetches data to prefill form, uses PUT on submit, and shows optional file uploads.
-// After submit in edit mode, shows success and a button to return to dashboard (assumes reload navigates back, adjust if using routing).
-
 import React, { useState, useEffect } from 'react';
-import { User, FileText, GraduationCap, Upload, X, ArrowLeft } from 'lucide-react';
+import { User, FileText, GraduationCap, Upload, X, ArrowLeft, AlertCircle } from 'lucide-react';
 
 interface FormData {
   pessoais: {
@@ -38,11 +33,10 @@ interface FormData {
   };
 }
 
-
-
 interface Curso {
   id: number;
   nome: string;
+  formacaoNecessaria?: string;
   disciplinas: { id: number; nome: string }[];
 }
 
@@ -73,7 +67,7 @@ const provinciasDistritos = {
   'Nampula': ['Angoche', 'Eráti', 'Ilha de Moçambique', 'Lalaua', 'Larde', 'Liúpo', 'Malema', 'Meconta', 'Mecubúri', 'Memba', 'Mogincual', 'Mogovolas', 'Moma', 'Monapo', 'Mossuril', 'Muecate', 'Murrupula', 'Nacala-a-Velha', 'Nacala Porto', 'Nacarôa', 'Nampula', 'Rapale', 'Ribaué'],
   'Cabo Delgado': ['Ancuabe', 'Balama', 'Chiúre', 'Ibo', 'Macomia', 'Mecúfi', 'Meluco', 'Mocímboa da Praia', 'Montepuez', 'Mueda', 'Muidumbe', 'Namuno', 'Nangade', 'Palma', 'Pemba', 'Quissanga'],
   'Niassa': ['Chimbonila', 'Cuamba', 'Lago', 'Lichinga', 'Majune', 'Mandimba', 'Marrupa', 'Maúa', 'Mavago', 'Mecanhelas', 'Mecula', 'Metarica', 'Muembe', "N'gauma", 'Nipepe', 'Sanga']
-};
+];
 
 const niveisFormacao = [
   '12ª Classe 12ª Classe do SNE com Biologia e Química no Certificado',
@@ -116,6 +110,9 @@ function PreRegisterForm() {
     documentos: {},
     cursos: {}
   });
+  const [loadingCursos, setLoadingCursos] = useState(false);
+  const [errorCursos, setErrorCursos] = useState<string | null>(null);
+  
   const [formData, setFormData] = useState<FormData>({
     pessoais: {
       apelido: '',
@@ -148,9 +145,88 @@ function PreRegisterForm() {
     }
   });
 
-  // Carregar cursos do backend e verificar modo de edição
+  // Carregar formações necessárias do backend ao iniciar (com fallback)
+  useEffect(() => {
+    const fetchFormacoes = async () => {
+      try {
+        const response = await fetch('http://localhost:8080/api/formacoes-necessarias');
+        if (!response.ok) throw new Error('Erro ao carregar formações');
+        const data = await response.json();
+        // Atualizar niveisFormacao dinamicamente se necessário
+        // niveisFormacao = data; // Descomente se quiser usar do backend
+      } catch (error) {
+        console.error('Erro ao carregar formações:', error);
+        console.log('Usando formações locais como fallback');
+        // Manter niveisFormacao local como fallback
+      }
+    };
+    fetchFormacoes();
+  }, []);
+
+  // Carregar cursos baseado na formação necessária
   useEffect(() => {
     const fetchCursos = async () => {
+      if (!formData.documentos.formacaoNecessaria) {
+        // Se não há formação selecionada, carregar todos os cursos
+        try {
+          setLoadingCursos(true);
+          setErrorCursos(null);
+          const response = await fetch('http://localhost:8080/api/cursos');
+          if (!response.ok) throw new Error('Erro ao carregar cursos');
+          const data = await response.json();
+          setCursosDisponiveis(data);
+        } catch (error) {
+          console.error('Erro ao carregar todos os cursos:', error);
+          setErrorCursos('Erro ao carregar cursos. Tente novamente.');
+          setCursosDisponiveis([]);
+        } finally {
+          setLoadingCursos(false);
+        }
+        return;
+      }
+
+      try {
+        setLoadingCursos(true);
+        setErrorCursos(null);
+        const response = await fetch(
+          `http://localhost:8080/api/cursos/por-formacao?formacaoNecessaria=${encodeURIComponent(formData.documentos.formacaoNecessaria)}`
+        );
+        if (!response.ok) throw new Error('Erro ao carregar cursos por formação');
+        const data = await response.json();
+        setCursosDisponiveis(data);
+        
+        // Limpar seleções de curso se a formação mudou
+        setFormData(prev => ({
+          ...prev,
+          cursos: {
+            primeiroCurso: '',
+            segundoCurso: ''
+          }
+        }));
+        setErrors(prev => ({ ...prev, cursos: { ...prev.cursos, primeiroCurso: '', segundoCurso: '' } }));
+      } catch (error) {
+        console.error('Erro ao carregar cursos por formação:', error);
+        setErrorCursos('Erro ao carregar cursos compatíveis. Tente outra formação.');
+        // Fallback: carregar todos os cursos
+        try {
+          const fallbackResponse = await fetch('http://localhost:8080/api/cursos');
+          const fallbackData = await fallbackResponse.json();
+          setCursosDisponiveis(fallbackData);
+        } catch (fallbackError) {
+          console.error('Erro no fallback:', fallbackError);
+          setCursosDisponiveis([]);
+        }
+      } finally {
+        setLoadingCursos(false);
+      }
+    };
+
+    fetchCursos();
+  }, [formData.documentos.formacaoNecessaria]);
+
+  // Carregar cursos do backend e verificar modo de edição
+  useEffect(() => {
+    const fetchInitialCursos = async () => {
       try {
         const response = await fetch('http://localhost:8080/api/cursos');
         if (!response.ok) throw new Error('Erro ao carregar cursos');
@@ -158,10 +234,11 @@ function PreRegisterForm() {
         setCursosDisponiveis(data);
       } catch (error) {
         console.error('Erro ao carregar cursos:', error);
-        alert('Erro ao carregar a lista de cursos. Tente novamente mais tarde.');
+        setErrorCursos('Erro ao carregar a lista de cursos. Tente novamente mais tarde.');
+        setCursosDisponiveis([]);
       }
     };
-    fetchCursos();
+    fetchInitialCursos();
 
     const numInsc = localStorage.getItem('numeroInscricao');
     if (numInsc) {
@@ -492,6 +569,7 @@ function PreRegisterForm() {
         }
       });
       setErrors({ pessoais: {}, documentos: {}, cursos: {} });
+      setCursosDisponiveis([]);
       setActiveTab(0);
     }
   };
@@ -554,6 +632,7 @@ function PreRegisterForm() {
 
   const renderDadosPessoais = () => (
     <div className="space-y-6">
+      {/* ... mesmo código anterior para Dados Pessoais ... */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
           <label className="block text-sm font-semibold text-gray-700 mb-2">
@@ -812,6 +891,7 @@ function PreRegisterForm() {
 
   const renderDocumentos = () => (
     <div className="space-y-6">
+      {/* ... mesmo código anterior para Documentos até a parte de Formação Necessária ... */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div>
           <label className="block text-sm font-semibold text-gray-700 mb-2">
@@ -926,6 +1006,9 @@ function PreRegisterForm() {
 
       <div className="bg-blue-50 border-l-4 border-blue-600 p-4 rounded-lg">
         <h4 className="font-semibold text-blue-800 mb-2">Informações Académicas</h4>
+        <p className="text-sm text-blue-700">
+          Selecione sua formação para ver os cursos disponíveis na próxima aba.
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -944,12 +1027,17 @@ function PreRegisterForm() {
             <option value="">Seleccione o nível</option>
             {niveisFormacao.map((nivel) => (
               <option key={nivel} value={nivel}>
-                {nivel}
+                {nivel.length > 60 ? `${nivel.substring(0, 60)}...` : nivel}
               </option>
             ))}
           </select>
           {errors.documentos.formacaoNecessaria && (
             <p className="text-red-500 text-xs mt-1">{errors.documentos.formacaoNecessaria}</p>
+          )}
+          {formData.documentos.formacaoNecessaria && (
+            <p className="text-xs text-blue-600 mt-1">
+              ✓ Formação selecionada. Os cursos compatíveis serão carregados na próxima aba.
+            </p>
           )}
         </div>
         <div>
@@ -974,6 +1062,7 @@ function PreRegisterForm() {
         </div>
       </div>
 
+      {/* ... resto do código de Documentos permanece igual ... */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
           <label className="block text-sm font-semibold text-gray-700 mb-2">
@@ -1083,90 +1172,153 @@ function PreRegisterForm() {
   const renderCursos = () => (
     <div className="space-y-6">
       <div className="bg-blue-50 border-l-4 border-blue-600 p-4 rounded-lg">
-        <p className="text-sm text-blue-800">
+        <div className="flex items-center mb-2">
+          <GraduationCap className="h-5 w-5 text-blue-600 mr-2" />
+          <h4 className="font-semibold text-blue-800">Cursos Disponíveis</h4>
+        </div>
+        {formData.documentos.formacaoNecessaria && (
+          <p className="text-sm text-blue-700 mb-2">
+            Baseado na formação: <strong>{formData.documentos.formacaoNecessaria.substring(0, 50)}{formData.documentos.formacaoNecessaria.length > 50 ? '...' : ''}</strong>
+            <span className="ml-2 text-xs bg-blue-200 text-blue-800 px-2 py-1 rounded-full">
+              {cursosDisponiveis.length} curso{cursosDisponiveis.length !== 1 ? 's' : ''} disponível{cursosDisponiveis.length !== 1 ? 's' : ''}
+            </span>
+          </p>
+        )}
+        <p className="text-sm text-blue-700">
           <strong>Importante:</strong> Pode seleccionar até 2 cursos por ordem de preferência.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div>
-          <label className="block text-sm font-semibold text-gray-700 mb-2">
-            1º Curso (Preferência) *
-          </label>
-          <select
-            value={formData.cursos.primeiroCurso}
-            onChange={(e) => handleInputChange('cursos', 'primeiroCurso', e.target.value)}
-            className={`w-full px-4 py-3 border rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent outline-none transition-all ${
-              errors.cursos.primeiroCurso ? 'border-red-500' : 'border-gray-300'
-            }`}
+      {loadingCursos ? (
+        <div className="flex justify-center items-center py-8">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mr-2"></div>
+          <span className="text-gray-600">
+            {formData.documentos.formacaoNecessaria 
+              ? 'Carregando cursos compatíveis...' 
+              : 'Carregando todos os cursos...'
+            }
+          </span>
+        </div>
+      ) : errorCursos ? (
+        <div className="text-center py-8 bg-red-50 border border-red-200 rounded-lg">
+          <AlertCircle className="mx-auto h-12 w-12 text-red-400 mb-4" />
+          <h3 className="text-lg font-medium text-red-800 mb-2">Erro ao carregar cursos</h3>
+          <p className="text-red-600 mb-4">{errorCursos}</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
           >
-            <option value="">Seleccione o curso</option>
-            {cursosDisponiveis.map((curso) => (
-              <option key={curso.id} value={curso.id}>
-                {curso.nome}
-              </option>
-            ))}
-          </select>
-          {errors.cursos.primeiroCurso && (
-            <p className="text-red-500 text-xs mt-1">{errors.cursos.primeiroCurso}</p>
+            Tentar Novamente
+          </button>
+        </div>
+      ) : cursosDisponiveis.length === 0 ? (
+        <div className="text-center py-8 bg-gray-50 rounded-lg">
+          <GraduationCap className="mx-auto h-12 w-12 text-gray-400 mb-4" />
+          <h3 className="text-lg font-medium text-gray-900 mb-2">Nenhum curso disponível</h3>
+          <p className="text-gray-500 mb-4">
+            {formData.documentos.formacaoNecessaria 
+              ? 'Para esta formação não há cursos disponíveis no momento.' 
+              : 'Selecione uma formação na aba Documentos para ver os cursos disponíveis.'
+            }
+          </p>
+          {formData.documentos.formacaoNecessaria && (
+            <button
+              onClick={() => {
+                setFormData(prev => ({
+                  ...prev,
+                  documentos: { ...prev.documentos, formacaoNecessaria: '' }
+                }));
+                setActiveTab(1);
+              }}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              Alterar Formação
+            </button>
           )}
         </div>
-        <div>
-          <label className="block text-sm font-semibold text-gray-700 mb-2">
-            2º Curso (Opcional)
-          </label>
-          <select
-            value={formData.cursos.segundoCurso}
-            onChange={(e) => handleInputChange('cursos', 'segundoCurso', e.target.value)}
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent outline-none transition-all"
-            disabled={!formData.cursos.primeiroCurso}
-          >
-            <option value="">Seleccione o curso (opcional)</option>
-            {cursosDisponiveis
-              .filter(curso => curso.id !== Number(formData.cursos.primeiroCurso))
-              .map((curso) => (
-                <option key={curso.id} value={curso.id}>
-                  {curso.nome}
-                </option>
-              ))}
-          </select>
-        </div>
-      </div>
-
-      {formData.cursos.primeiroCurso && (
-        <div className="bg-green-50 border-l-4 border-green-500 p-4 rounded-lg">
-          <h4 className="font-semibold text-green-800 mb-2">Cursos Selecionados:</h4>
-          <ul className="text-sm text-green-700 space-y-4">
-            <li>
-              <strong>1º:</strong> {cursosDisponiveis.find(c => c.id === Number(formData.cursos.primeiroCurso))?.nome}
-              {cursosDisponiveis.find(c => c.id === Number(formData.cursos.primeiroCurso))?.disciplinas.length > 0 && (
-                <div className="ml-4 mt-1">
-                  <strong>Disciplinas:</strong>
-                  <ul className="list-disc list-inside text-sm text-gray-700">
-                    {cursosDisponiveis.find(c => c.id === Number(formData.cursos.primeiroCurso))?.disciplinas.map((disciplina) => (
-                      <li key={disciplina.id}>{disciplina.nome}</li>
-                    ))}
-                  </ul>
-                </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                1º Curso (Preferência) *
+              </label>
+              <select
+                value={formData.cursos.primeiroCurso}
+                onChange={(e) => handleInputChange('cursos', 'primeiroCurso', e.target.value)}
+                className={`w-full px-4 py-3 border rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent outline-none transition-all ${
+                  errors.cursos.primeiroCurso ? 'border-red-500' : 'border-gray-300'
+                }`}
+              >
+                <option value="">Seleccione o curso</option>
+                {cursosDisponiveis.map((curso) => (
+                  <option key={curso.id} value={curso.id}>
+                    {curso.nome}
+                  </option>
+                ))}
+              </select>
+              {errors.cursos.primeiroCurso && (
+                <p className="text-red-500 text-xs mt-1">{errors.cursos.primeiroCurso}</p>
               )}
-            </li>
-            {formData.cursos.segundoCurso && (
-              <li>
-                <strong>2º:</strong> {cursosDisponiveis.find(c => c.id === Number(formData.cursos.segundoCurso))?.nome}
-                {cursosDisponiveis.find(c => c.id === Number(formData.cursos.segundoCurso))?.disciplinas.length > 0 && (
-                  <div className="ml-4 mt-1">
-                    <strong>Disciplinas:</strong>
-                    <ul className="list-disc list-inside text-sm text-gray-700">
-                      {cursosDisponiveis.find(c => c.id === Number(formData.cursos.segundoCurso))?.disciplinas.map((disciplina) => (
-                        <li key={disciplina.id}>{disciplina.nome}</li>
-                      ))}
-                    </ul>
-                  </div>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                2º Curso (Opcional)
+              </label>
+              <select
+                value={formData.cursos.segundoCurso}
+                onChange={(e) => handleInputChange('cursos', 'segundoCurso', e.target.value)}
+                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-600 focus:border-transparent outline-none transition-all"
+                disabled={!formData.cursos.primeiroCurso}
+              >
+                <option value="">Seleccione o curso (opcional)</option>
+                {cursosDisponiveis
+                  .filter(curso => curso.id !== Number(formData.cursos.primeiroCurso))
+                  .map((curso) => (
+                    <option key={curso.id} value={curso.id}>
+                      {curso.nome}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+
+          {formData.cursos.primeiroCurso && (
+            <div className="bg-green-50 border-l-4 border-green-500 p-4 rounded-lg">
+              <h4 className="font-semibold text-green-800 mb-2">Cursos Selecionados:</h4>
+              <ul className="text-sm text-green-700 space-y-4">
+                <li>
+                  <strong>1º:</strong> {cursosDisponiveis.find(c => c.id === Number(formData.cursos.primeiroCurso))?.nome}
+                  {cursosDisponiveis.find(c => c.id === Number(formData.cursos.primeiroCurso))?.disciplinas.length > 0 && (
+                    <div className="ml-4 mt-1">
+                      <strong>Disciplinas:</strong>
+                      <ul className="list-disc list-inside text-sm text-gray-700">
+                        {cursosDisponiveis.find(c => c.id === Number(formData.cursos.primeiroCurso))?.disciplinas.map((disciplina) => (
+                          <li key={disciplina.id}>{disciplina.nome}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </li>
+                {formData.cursos.segundoCurso && (
+                  <li>
+                    <strong>2º:</strong> {cursosDisponiveis.find(c => c.id === Number(formData.cursos.segundoCurso))?.nome}
+                    {cursosDisponiveis.find(c => c.id === Number(formData.cursos.segundoCurso))?.disciplinas.length > 0 && (
+                      <div className="ml-4 mt-1">
+                        <strong>Disciplinas:</strong>
+                        <ul className="list-disc list-inside text-sm text-gray-700">
+                          {cursosDisponiveis.find(c => c.id === Number(formData.cursos.segundoCurso))?.disciplinas.map((disciplina) => (
+                            <li key={disciplina.id}>{disciplina.nome}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </li>
                 )}
-              </li>
-            )}
-          </ul>
-        </div>
+              </ul>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -1370,8 +1522,8 @@ function PreRegisterForm() {
                 <li>Acesse o sistema através do link oficial disponibilizado pela instituição.</li>
                 <li>Na aba <b>Dados Pessoais</b>, preencha todos os campos obrigatórios, incluindo nome, apelido, data de nascimento, entre outros.</li>
                 <li>Na aba <b>Documentos</b>, faça o upload do NUIT (obrigatório) e, opcionalmente, de um documento de identificação válido (BI, Passaporte, etc.).</li>
+                <li>Selecione sua <b>formação necessária</b> - isso determinará quais cursos estarão disponíveis.</li>
                 <li>Na aba <b>Cursos</b>, selecione até dois cursos compatíveis com sua formação acadêmica.</li>
-                <li>Defina uma palavra-passe segura para acesso futuro ao sistema.</li>
                 <li>O sistema gerará uma referência bancária para pagamento da taxa de 900 meticais.</li>
                 <li>Realize o pagamento utilizando os dados bancários fornecidos.</li>
                 <li>Após validação do pagamento, o sistema bloqueará edições, mas permitirá consultar e imprimir o comprovativo em PDF.</li>
@@ -1382,6 +1534,7 @@ function PreRegisterForm() {
                 <h3 className="font-semibold text-blue-700 mb-1">Notas Importantes</h3>
                 <ul className="list-disc list-inside text-gray-700 text-sm space-y-1">
                   <li>Verifique a validade do NUIT antes de iniciar o processo.</li>
+                  <li>A formação selecionada determina os cursos disponíveis - escolha com atenção.</li>
                   <li>Arquivos para upload devem estar nos formatos pdf, jpg ou png e não exceder 3 MB.</li>
                   <li>A taxa de inscrição não é reembolsável após a validação do pagamento.</li>
                 </ul>
